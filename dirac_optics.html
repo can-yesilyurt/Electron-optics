@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dirac Electron-Optics Simulator</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Courier New',monospace;background:#0d1117;color:#c9d1d9;display:flex;height:100vh;overflow:hidden}
+#sidebar{width:300px;min-width:300px;background:#161b22;border-right:1px solid #30363d;padding:12px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+#sidebar h1{font-size:13px;color:#58a6ff;letter-spacing:1px;border-bottom:1px solid #30363d;padding-bottom:6px}
+.section{background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:10px}
+.section h2{font-size:10px;color:#8b949e;letter-spacing:1px;margin-bottom:7px;text-transform:uppercase}
+label{font-size:11px;color:#8b949e;display:block;margin-bottom:2px;margin-top:5px}
+input[type=number]{width:100%;background:#0d1117;border:1px solid #30363d;color:#e6edf3;padding:4px 7px;border-radius:4px;font-size:12px;font-family:inherit}
+input[type=number]:focus{outline:none;border-color:#58a6ff}
+.row{display:flex;gap:6px}.row>div{flex:1}
+button{width:100%;padding:6px;border:none;border-radius:4px;font-size:11px;font-family:inherit;cursor:pointer;margin-top:3px}
+.btn-primary{background:#238636;color:#fff}.btn-primary:hover{background:#2ea043}
+.btn-warn{background:#da3633;color:#fff}.btn-warn:hover{background:#f85149}
+.btn-sec{background:#21262d;color:#c9d1d9;border:1px solid #30363d}.btn-sec:hover{background:#30363d}
+.btn-active{background:#1f4b8e;color:#58a6ff;border:1px solid #58a6ff}
+#results{font-size:11px;line-height:1.75;color:#e6edf3;min-height:60px;word-break:break-word}
+#main{flex:1;display:flex;flex-direction:column;overflow:hidden}
+#toolbar{background:#161b22;border-bottom:1px solid #30363d;padding:5px 12px;display:flex;align-items:center;gap:10px;font-size:11px;flex-wrap:wrap}
+#toolbar span{color:#8b949e}
+#canvasWrap{flex:1;position:relative;overflow:hidden}
+canvas{display:block;cursor:crosshair}
+#modeBadge{position:absolute;top:10px;left:10px;background:rgba(22,27,34,0.9);border:1px solid #30363d;padding:3px 10px;border-radius:4px;font-size:11px;color:#58a6ff;pointer-events:none}
+.valley-K{color:#4dabf7}.valley-Kp{color:#ff6b6b}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:middle}
+</style>
+</head>
+<body>
+<div id="sidebar">
+  <h1>⚛ DIRAC ELECTRON-OPTICS</h1>
+
+  <div class="section">
+    <h2>Dispersion Parameters</h2>
+    <div class="row">
+      <div><label>E_F (meV)</label><input type="number" id="EF" value="80" step="1"></div>
+      <div><label>V₀ (meV)</label><input type="number" id="V0" value="120" step="1"></div>
+    </div>
+    <div class="row">
+      <div><label>vx (10⁵ m/s)</label><input type="number" id="vx" value="1.0" step="0.05" min="0.01"></div>
+      <div><label>vy (10⁵ m/s)</label><input type="number" id="vy" value="0.7" step="0.05" min="0.01"></div>
+    </div>
+    <label>wy — tilt (10⁵ m/s)</label>
+    <input type="number" id="wy" value="0.47" step="0.01">
+    <label>θ incident (deg)</label>
+    <input type="number" id="theta" value="30" step="1" min="-89" max="89">
+  </div>
+
+  <div class="section">
+    <h2>Barrier Editor</h2>
+    <button id="btnDraw" class="btn-sec" onclick="setMode('draw')">✏ Draw Polygon</button>
+    <button id="btnSel" class="btn-sec" onclick="setMode('select')">↖ Select / Move</button>
+    <button class="btn-sec" onclick="undoLast()">↩ Undo Last Point</button>
+    <button class="btn-sec" onclick="closeCurrentPoly()">⬡ Close Polygon</button>
+    <button class="btn-warn" style="margin-top:6px" onclick="clearAll()">🗑 Clear All</button>
+    <button class="btn-primary" style="margin-top:6px" onclick="simulate()">▶ Simulate</button>
+  </div>
+
+  <div class="section">
+    <h2>Valley Display</h2>
+    <label><input type="checkbox" id="showK" checked onchange="simulate()">
+      <span class="valley-K">K valley</span> (tilt = +wy)</label><br>
+    <label><input type="checkbox" id="showKp" checked onchange="simulate()">
+      <span class="valley-Kp">K′ valley</span> (tilt = −wy)</label>
+  </div>
+
+  <div class="section" style="font-size:11px;line-height:1.8">
+    <h2>Legend</h2>
+    <div><span class="dot" style="background:#4dabf7"></span>K valley</div>
+    <div><span class="dot" style="background:#ff6b6b"></span>K′ valley</div>
+    <div><span class="dot" style="background:#ffd43b"></span>Barrier</div>
+    <div><span class="dot" style="background:#51cf66"></span>Source (drag)</div>
+    <div>Scroll = zoom · Drag canvas = pan</div>
+  </div>
+
+  <div class="section">
+    <h2>Results</h2>
+    <div id="results">Draw barriers and simulate.</div>
+  </div>
+</div>
+
+<div id="main">
+  <div id="toolbar">
+    <span id="coord">x: — , y: —</span>
+    <span>|</span><span id="segInfo">Segments: 0</span>
+    <span>|</span><span id="infoMsg">Double-click to close polygon</span>
+  </div>
+  <div id="canvasWrap">
+    <canvas id="c"></canvas>
+    <div id="modeBadge">MODE: SELECT</div>
+  </div>
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════
+//  CANVAS SETUP
+// ═══════════════════════════════════════════════════════
+const canvas = document.getElementById('c');
+const ctx    = canvas.getContext('2d');
+const wrap   = document.getElementById('canvasWrap');
+let W = 0, H = 0;
+function resize(){ W=canvas.width=wrap.clientWidth; H=canvas.height=wrap.clientHeight; drawAll(); }
+window.addEventListener('resize', resize);
+
+// ═══════════════════════════════════════════════════════
+//  STATE
+// ═══════════════════════════════════════════════════════
+let mode = 'select';
+let barriers    = [];       // [{pts:[{x,y}], closed:bool}]
+let currentPoly = null;     // polygon being drawn
+let rays        = [];       // computed ray paths
+let srcWorld    = {x:-150, y:0};
+let gridScale   = 2.0;      // px/nm
+let panX = 0, panY = 0;
+let dragging = null;        // 'source' | 'pan'
+let lastMouse = null;
+let panStart = null;
+
+// ═══════════════════════════════════════════════════════
+//  COORDINATE TRANSFORMS
+// ═══════════════════════════════════════════════════════
+const w2c = (wx,wy_) => ({ x: W/2+panX+wx*gridScale, y: H/2+panY-wy_*gridScale });
+const c2w = (cx,cy)  => ({ x: (cx-W/2-panX)/gridScale, y: -(cy-H/2-panY)/gridScale });
+
+// ═══════════════════════════════════════════════════════
+//  PHYSICS — TILTED DIRAC
+//  E(k) = wy·ky + sign·√[(vx·kx)² + (vy·ky)²]
+//  All energies in meV, velocities in 10⁵ m/s (absorbed into k units)
+// ═══════════════════════════════════════════════════════
+
+/** Group velocity for given k-vector, tilt, and band sign */
+function gvel(kx, ky, vx, vy, wy, sign) {
+  const vf = Math.sqrt((vx*kx)**2 + (vy*ky)**2);
+  if (vf < 1e-12) return { gvx: 0, gvy: wy };
+  return {
+    gvx: sign * vx*vx * kx / vf,
+    gvy: wy   + sign * vy*vy * ky / vf
+  };
+}
+
+/**
+ * Find initial k on conduction band (sign=+1) such that
+ * group velocity points at angle `theta` from +x axis.
+ * Uses Newton iteration on k-vector angle phi.
+ */
+function kInit(theta, EF, vx, vy, wy) {
+  let phi = theta;
+  for (let i = 0; i < 500; i++) {
+    const { gvx, gvy } = gvel(Math.cos(phi), Math.sin(phi), vx, vy, wy, +1);
+    const err = Math.atan2(gvy, gvx) - theta;
+    if (Math.abs(err) < 1e-11) break;
+    phi -= err * 0.35;
+  }
+  const cx = Math.cos(phi), sx = Math.sin(phi);
+  const vf = Math.sqrt((vx*cx)**2 + (vy*sx)**2);
+  const denom = wy*sx + vf;
+  if (Math.abs(denom) < 1e-10) return null;
+  const K = EF / denom;
+  if (K <= 0) return null;
+  const { gvx, gvy } = gvel(K*cx, K*sx, vx, vy, wy, +1);
+  return { kx: K*cx, ky: K*sx, gvx, gvy, sign: +1 };
+}
+
+/**
+ * Snell's law for tilted Dirac interface.
+ *
+ * nx,ny : unit normal pointing TOWARD the incident side.
+ * Ecur  : current carrier energy.
+ * V0step: barrier step (+V0 entering, -V0 exiting).
+ *
+ * Returns {kx2,ky2,gvx,gvy,sign} or null (TIR/evanescent).
+ *
+ * KEY FIX: transmitted group velocity must satisfy  gv·(-n) > 0,
+ *   i.e.  gv·n < 0  (n points toward source, transmitted goes away).
+ * KEY FIX: both band signs (+1/-1) are tried; sign determined from
+ *   the pre-squaring sign of  (Erel − wy·ky2).
+ */
+function refract(kx, ky, nx, ny, Ecur, V0step, vx, vy, wy) {
+  const Erel = Ecur - V0step;
+  // Tangent along the interface (right-hand of inward normal)
+  const tx = -ny, ty = nx;
+  const kt = kx*tx + ky*ty;   // tangential k — conserved
+
+  // Parameterise: kx2 = A + kn·nx,  ky2 = B + kn·ny
+  const A = kt*tx, B = kt*ty;
+  // Energy equation squared: (P − Q·kn)² = (vx·kx2)² + (vy·ky2)²
+  // where P = Erel − wy·B,  Q = wy·ny
+  const P = Erel - wy*B, Q = wy*ny;
+  const a =  Q*Q - (vx*nx)**2 - (vy*ny)**2;
+  const b = -2*P*Q - 2*vx*vx*A*nx - 2*vy*vy*B*ny;
+  const c =  P*P   - (vx*A)**2    - (vy*B)**2;
+
+  let kns = [];
+  if (Math.abs(a) > 1e-14) {
+    const disc = b*b - 4*a*c;
+    if (disc < 0) return null;           // evanescent → TIR
+    const sq = Math.sqrt(disc);
+    kns = [(-b + sq)/(2*a), (-b - sq)/(2*a)];
+  } else if (Math.abs(b) > 1e-14) {
+    kns = [-c / b];
+  } else {
+    return null;
+  }
+
+  for (const kn of kns) {
+    const kx2 = A + kn*nx, ky2 = B + kn*ny;
+    const vf  = Math.sqrt((vx*kx2)**2 + (vy*ky2)**2);
+    // Recover band sign from the un-squared equation: sign*vf = P − Q·kn
+    const lhs = P - Q*kn;
+    const s   = lhs >= 0 ? +1 : -1;
+    // Numerical sanity check
+    if (Math.abs(s*vf - lhs) > Math.max(Math.abs(lhs)*0.03, 1.0)) continue;
+    const gv = gvel(kx2, ky2, vx, vy, wy, s);
+    // Transmitted direction: group vel must point AWAY from incident side
+    // i.e. component along –n must be positive → gv·n < 0
+    if (gv.gvx*nx + gv.gvy*ny < -1e-10) {
+      return { kx:kx2, ky:ky2, gvx:gv.gvx, gvy:gv.gvy, sign:s };
+    }
+  }
+  return null; // TIR
+}
+
+/** Reflect k about the interface normal */
+function reflectRay(kx, ky, nx, ny, vx, vy, wy, sign) {
+  const kn = kx*nx + ky*ny;
+  const kxr = kx - 2*kn*nx, kyr = ky - 2*kn*ny;
+  return { kx:kxr, ky:kyr, ...gvel(kxr, kyr, vx, vy, wy, sign), sign };
+}
+
+/**
+ * March a ray through all barriers.
+ * Tracks carrier energy and band sign across interfaces.
+ */
+function marchRay(x0, y0, gvx0, gvy0, kx0, ky0, sign0, EF, V0, barriers, vx, vy, wy) {
+  const path   = [{x:x0, y:y0}];
+  const events = [];
+  let x=x0, y=y0, gvx=gvx0, gvy=gvy0, kx=kx0, ky=ky0, sign=sign0;
+  let Ecur  = EF;
+  let depth = 0;          // how many barrier walls we're inside
+  const MAX_DIST  = 3000;
+  const MAX_BOUNCE = 10;
+
+  for (let bounce = 0; bounce < MAX_BOUNCE; bounce++) {
+    const mag = Math.sqrt(gvx*gvx + gvy*gvy);
+    if (mag < 1e-14) break;
+    const dx = gvx/mag, dy = gvy/mag;
+
+    // Find nearest intersection
+    let tMin = MAX_DIST, hnx = 0, hny = 0;
+    for (const bar of barriers) {
+      const pts = bar.pts;
+      const nSeg = bar.closed ? pts.length : pts.length - 1;
+      for (let i = 0; i < nSeg; i++) {
+        const p1 = pts[i], p2 = pts[(i+1) % pts.length];
+        const bx = p2.x-p1.x, by = p2.y-p1.y;
+        const ex = p1.x-x,    ey = p1.y-y;
+        const denom = dx*by - dy*bx;
+        if (Math.abs(denom) < 1e-12) continue;
+        const t = (ex*by - ey*bx) / denom;
+        const u = (ex*dy - ey*dx) / denom;
+        if (t > 1e-3 && u >= 0 && u <= 1 && t < tMin) {
+          tMin = t;
+          const len = Math.sqrt(bx*bx + by*by);
+          let nnx = by/len, nny = -bx/len;
+          // Ensure normal points toward ray origin
+          if (nnx*ex + nny*ey < 0) { nnx=-nnx; nny=-nny; }
+          hnx = nnx; hny = nny;
+        }
+      }
+    }
+
+    if (tMin >= MAX_DIST) {
+      path.push({x: x+dx*MAX_DIST, y: y+dy*MAX_DIST});
+      break;
+    }
+
+    const ix = x + dx*tMin, iy = y + dy*tMin;
+    path.push({x:ix, y:iy, iface:true});
+
+    // Energy step: positive V0 entering barrier, negative V0 exiting
+    const V0step = (depth === 0) ? V0 : -V0;
+    const res = refract(kx, ky, hnx, hny, Ecur, V0step, vx, vy, wy);
+
+    const ai = Math.atan2(gvy, gvx) * 180/Math.PI;
+    if (res) {
+      const ar = Math.atan2(res.gvy, res.gvx) * 180/Math.PI;
+      const nAngle = Math.atan2(hny, hnx) * 180/Math.PI;
+      events.push({type:'refract', ix, iy, hnx, hny,
+        ai: ai - nAngle, ar: ar - nAngle, aiAbs:ai, arAbs:ar});
+      kx=res.kx; ky=res.ky; gvx=res.gvx; gvy=res.gvy; sign=res.sign;
+      Ecur -= V0step;
+      depth = (depth === 0) ? 1 : 0;
+    } else {
+      // Total internal reflection
+      const ref = reflectRay(kx, ky, hnx, hny, vx, vy, wy, sign);
+      const ar = Math.atan2(ref.gvy, ref.gvx) * 180/Math.PI;
+      const nAngle = Math.atan2(hny, hnx) * 180/Math.PI;
+      events.push({type:'reflect', ix, iy, hnx, hny,
+        ai: ai - nAngle, ar: ar - nAngle, aiAbs:ai, arAbs:ar});
+      kx=ref.kx; ky=ref.ky; gvx=ref.gvx; gvy=ref.gvy;
+    }
+    x=ix; y=iy;
+  }
+  return { path, events };
+}
+
+// ═══════════════════════════════════════════════════════
+//  SIMULATE
+// ═══════════════════════════════════════════════════════
+function simulate() {
+  rays = [];
+  const EF    = parseFloat(document.getElementById('EF').value);
+  const V0    = parseFloat(document.getElementById('V0').value);
+  const vx    = parseFloat(document.getElementById('vx').value);
+  const vy    = parseFloat(document.getElementById('vy').value);
+  const wy    = parseFloat(document.getElementById('wy').value);
+  const theta = parseFloat(document.getElementById('theta').value) * Math.PI/180;
+  const showK  = document.getElementById('showK').checked;
+  const showKp = document.getElementById('showKp').checked;
+
+  const valleys = [];
+  if (showK)  valleys.push({ wyV:+wy, color:'#4dabf7', label:'K' });
+  if (showKp) valleys.push({ wyV:-wy, color:'#ff6b6b', label:"K′" });
+
+  let html = '';
+  for (const v of valleys) {
+    const init = kInit(theta, EF, vx, vy, v.wyV);
+    if (!init) {
+      html += `<span style="color:${v.color}"><b>${v.label}</b>: k-init failed (check params)</span><br>`;
+      continue;
+    }
+    const {path, events} = marchRay(
+      srcWorld.x, srcWorld.y,
+      init.gvx, init.gvy, init.kx, init.ky, init.sign,
+      EF, V0, barriers, vx, vy, v.wyV
+    );
+    rays.push({path, color:v.color, label:v.label, events});
+    html += `<span style="color:${v.color}"><b>${v.label}</b></span>  `;
+    html += `kx=${init.kx.toFixed(2)} ky=${init.ky.toFixed(2)}<br>`;
+    events.forEach((e,i) => {
+      const sym = e.type==='refract' ? '↳' : '↩';
+      html += `&nbsp;${i+1}:${sym} θ_in=${e.ai.toFixed(1)}° θ_out=${e.ar.toFixed(1)}° [${e.type}]<br>`;
+    });
+    if (!events.length) html += '&nbsp;No interfaces hit<br>';
+    html += '<br>';
+  }
+  document.getElementById('results').innerHTML = html || 'No valleys selected.';
+  drawAll();
+}
+
+// ═══════════════════════════════════════════════════════
+//  DRAWING
+// ═══════════════════════════════════════════════════════
+function drawAll() {
+  ctx.clearRect(0,0,W,H);
+  drawGrid();
+  drawBarriers();
+  drawSource();
+  drawRays();
+  if (currentPoly) drawCurrentPoly();
+  updateSegCount();
+}
+
+function drawGrid() {
+  const gridNm = 50;
+  const step   = gridNm * gridScale;
+  const ox = W/2+panX, oy = H/2+panY;
+  ctx.strokeStyle = '#1a2030'; ctx.lineWidth = 1;
+  for (let x=(ox%step+step)%step; x<W; x+=step){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+  for (let y=(oy%step+step)%step; y<H; y+=step){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+  ctx.strokeStyle='#252d3d'; ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.moveTo(ox,0);ctx.lineTo(ox,H);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(0,oy);ctx.lineTo(W,oy);ctx.stroke();
+  // axis labels
+  ctx.fillStyle='#3d4a5c'; ctx.font='10px Courier New';
+  for (let i=-20;i<=20;i++) {
+    const {x:cx}=w2c(i*gridNm,0);
+    if(cx>20&&cx<W-20) ctx.fillText(`${i*gridNm}`,cx-8,oy+12);
+    const {y:cy}=w2c(0,i*gridNm);
+    if(cy>20&&cy<H-20&&i!==0) ctx.fillText(`${i*gridNm}`,ox+4,cy+4);
+  }
+  ctx.fillStyle='#6b7a8d'; ctx.fillText('nm',ox+4,oy-4);
+}
+
+function drawBarriers() {
+  for (const bar of barriers) {
+    if (bar.pts.length < 2) continue;
+    const nSeg = bar.closed ? bar.pts.length : bar.pts.length-1;
+    // Fill
+    if (bar.closed && bar.pts.length > 2) {
+      ctx.beginPath();
+      const s=w2c(bar.pts[0].x,bar.pts[0].y); ctx.moveTo(s.x,s.y);
+      for(let i=1;i<bar.pts.length;i++){const p=w2c(bar.pts[i].x,bar.pts[i].y);ctx.lineTo(p.x,p.y);}
+      ctx.closePath();
+      ctx.fillStyle='rgba(255,212,59,0.07)'; ctx.fill();
+    }
+    // Outline
+    ctx.strokeStyle='#ffd43b'; ctx.lineWidth=2;
+    ctx.beginPath();
+    const s=w2c(bar.pts[0].x,bar.pts[0].y); ctx.moveTo(s.x,s.y);
+    for(let i=1;i<bar.pts.length;i++){const p=w2c(bar.pts[i].x,bar.pts[i].y);ctx.lineTo(p.x,p.y);}
+    if(bar.closed) ctx.closePath();
+    ctx.stroke();
+    // Normals
+    for (let i=0;i<nSeg;i++){
+      const p1=bar.pts[i], p2=bar.pts[(i+1)%bar.pts.length];
+      const mx=(p1.x+p2.x)/2, my=(p1.y+p2.y)/2;
+      const bx=p2.x-p1.x, by=p2.y-p1.y, len=Math.sqrt(bx*bx+by*by);
+      const nx=by/len*15, ny=-bx/len*15;
+      const c=w2c(mx,my), c2=w2c(mx+nx,my+ny);
+      ctx.strokeStyle='rgba(255,212,59,0.45)'; ctx.lineWidth=1;
+      ctx.beginPath();ctx.moveTo(c.x,c.y);ctx.lineTo(c2.x,c2.y);ctx.stroke();
+      const ang=Math.atan2(c2.y-c.y,c2.x-c.x);
+      ctx.beginPath();ctx.moveTo(c2.x,c2.y);
+      ctx.lineTo(c2.x-6*Math.cos(ang-.4),c2.y-6*Math.sin(ang-.4));
+      ctx.lineTo(c2.x-6*Math.cos(ang+.4),c2.y-6*Math.sin(ang+.4));
+      ctx.closePath();ctx.fillStyle='rgba(255,212,59,0.45)';ctx.fill();
+    }
+    bar.pts.forEach(p=>{
+      const c=w2c(p.x,p.y);
+      ctx.beginPath();ctx.arc(c.x,c.y,3,0,2*Math.PI);
+      ctx.fillStyle='#ffd43b';ctx.fill();
+    });
+  }
+}
+
+function drawCurrentPoly() {
+  const pts = currentPoly.pts;
+  if (pts.length === 0) return;
+  ctx.strokeStyle='rgba(255,212,59,0.55)'; ctx.lineWidth=1.5; ctx.setLineDash([5,4]);
+  ctx.beginPath();
+  const s=w2c(pts[0].x,pts[0].y); ctx.moveTo(s.x,s.y);
+  for(let i=1;i<pts.length;i++){const p=w2c(pts[i].x,pts[i].y);ctx.lineTo(p.x,p.y);}
+  if(lastMouse){ctx.lineTo(lastMouse.x,lastMouse.y);}
+  ctx.stroke(); ctx.setLineDash([]);
+  pts.forEach(p=>{
+    const c=w2c(p.x,p.y);
+    ctx.beginPath();ctx.arc(c.x,c.y,3,0,2*Math.PI);ctx.fillStyle='#ffd43b';ctx.fill();
+  });
+}
+
+function drawSource() {
+  const {x,y}=w2c(srcWorld.x,srcWorld.y);
+  ctx.beginPath();ctx.arc(x,y,7,0,2*Math.PI);
+  ctx.strokeStyle='#51cf66';ctx.lineWidth=2.5;ctx.stroke();
+  ctx.beginPath();ctx.arc(x,y,2,0,2*Math.PI);ctx.fillStyle='#51cf66';ctx.fill();
+  ctx.fillStyle='#51cf66';ctx.font='11px Courier New';ctx.fillText('src',x+10,y+4);
+}
+
+function drawRays() {
+  for (const r of rays) {
+    if (r.path.length < 2) continue;
+    ctx.strokeStyle=r.color; ctx.lineWidth=1.8; ctx.setLineDash([]);
+    for (let i=0;i<r.path.length-1;i++) {
+      const a=w2c(r.path[i].x,r.path[i].y), b=w2c(r.path[i+1].x,r.path[i+1].y);
+      ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+      // Arrow at midpoint of each segment
+      const mx=(a.x+b.x)/2, my=(a.y+b.y)/2;
+      const ang=Math.atan2(b.y-a.y,b.x-a.x);
+      ctx.beginPath();
+      ctx.moveTo(mx,my);
+      ctx.lineTo(mx-8*Math.cos(ang-.35),my-8*Math.sin(ang-.35));
+      ctx.lineTo(mx-8*Math.cos(ang+.35),my-8*Math.sin(ang+.35));
+      ctx.closePath(); ctx.fillStyle=r.color; ctx.fill();
+    }
+    // Interface dots
+    r.events.forEach(e=>{
+      const c=w2c(e.ix,e.iy);
+      ctx.beginPath();ctx.arc(c.x,c.y,4,0,2*Math.PI);
+      ctx.strokeStyle=r.color;ctx.lineWidth=1.5;ctx.stroke();
+    });
+  }
+  ctx.setLineDash([]);
+}
+
+function updateSegCount() {
+  const n = barriers.reduce((s,b)=>s+(b.closed?b.pts.length:b.pts.length-1),0);
+  document.getElementById('segInfo').textContent = `Segments: ${n}`;
+}
+
+// ═══════════════════════════════════════════════════════
+//  INTERACTION
+// ═══════════════════════════════════════════════════════
+function setMode(m) {
+  mode = m;
+  document.getElementById('modeBadge').textContent = `MODE: ${m.toUpperCase()}`;
+  document.getElementById('btnDraw').className = m==='draw' ? 'btn-active' : 'btn-sec';
+  document.getElementById('btnSel').className  = m==='select' ? 'btn-active' : 'btn-sec';
+  if (m==='draw' && !currentPoly) currentPoly={pts:[]};
+}
+
+function undoLast() {
+  if (currentPoly && currentPoly.pts.length > 0) {
+    currentPoly.pts.pop(); drawAll();
+  } else if (barriers.length > 0) {
+    barriers.pop(); simulate();
+  }
+}
+
+function closeCurrentPoly() {
+  if (currentPoly && currentPoly.pts.length >= 2) {
+    barriers.push({pts:[...currentPoly.pts], closed:true});
+    currentPoly = {pts:[]};
+    simulate();
+  }
+}
+
+function clearAll() {
+  barriers=[]; rays=[]; currentPoly=null;
+  document.getElementById('results').innerHTML='Cleared.';
+  drawAll();
+}
+
+canvas.addEventListener('mousemove', e => {
+  const r=canvas.getBoundingClientRect();
+  const cx=e.clientX-r.left, cy=e.clientY-r.top;
+  const w=c2w(cx,cy);
+  document.getElementById('coord').textContent=`x: ${w.x.toFixed(1)} nm, y: ${w.y.toFixed(1)} nm`;
+  lastMouse={x:cx,y:cy};
+
+  if (dragging==='source') {
+    srcWorld=w; if(rays.length>0) simulate(); else drawAll();
+  } else if (dragging==='pan' && panStart) {
+    panX += cx - panStart.cx; panY += cy - panStart.cy;
+    panStart={cx,cy}; drawAll();
+  } else if (mode==='draw' && currentPoly && currentPoly.pts.length>0) {
+    drawAll();
+  }
+});
+
+canvas.addEventListener('mousedown', e => {
+  const r=canvas.getBoundingClientRect();
+  const cx=e.clientX-r.left, cy=e.clientY-r.top;
+  if (mode==='select') {
+    const sc=w2c(srcWorld.x,srcWorld.y);
+    if (Math.hypot(cx-sc.x,cy-sc.y)<14) { dragging='source'; return; }
+    dragging='pan'; panStart={cx,cy};
+  }
+});
+
+canvas.addEventListener('mouseup', () => { dragging=null; panStart=null; });
+canvas.addEventListener('mouseleave', () => { dragging=null; panStart=null; });
+
+canvas.addEventListener('click', e => {
+  if (mode!=='draw') return;
+  const r=canvas.getBoundingClientRect();
+  const w=c2w(e.clientX-r.left, e.clientY-r.top);
+  if (!currentPoly) currentPoly={pts:[]};
+  currentPoly.pts.push(w);
+  drawAll();
+});
+
+canvas.addEventListener('dblclick', e => {
+  if (mode!=='draw') return;
+  if (currentPoly && currentPoly.pts.length >= 2) {
+    currentPoly.pts.pop(); // remove phantom point from click before dblclick
+    if (currentPoly.pts.length >= 2)
+      barriers.push({pts:[...currentPoly.pts], closed:true});
+    currentPoly={pts:[]};
+    simulate();
+  }
+});
+
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r=canvas.getBoundingClientRect();
+  const cx=e.clientX-r.left, cy=e.clientY-r.top;
+  const wBefore=c2w(cx,cy);
+  gridScale *= e.deltaY<0?1.12:0.893;
+  gridScale = Math.max(0.3, Math.min(20, gridScale));
+  // zoom toward cursor
+  const wAfter=c2w(cx,cy);
+  panX += (wAfter.x-wBefore.x)*gridScale;
+  panY -= (wAfter.y-wBefore.y)*gridScale;
+  drawAll();
+},{passive:false});
+
+// Live re-simulate on param change
+['EF','V0','vx','vy','wy','theta'].forEach(id=>{
+  document.getElementById(id).addEventListener('input', ()=>{ if(rays.length>0||barriers.length>0) simulate(); });
+});
+
+// ═══════════════════════════════════════════════════════
+//  INIT — default rectangular barrier
+// ═══════════════════════════════════════════════════════
+barriers.push({
+  pts:[{x:30,y:-90},{x:30,y:90},{x:90,y:90},{x:90,y:-90}],
+  closed:true
+});
+resize();
+simulate();
+</script>
+</body>
+</html>
